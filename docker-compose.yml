@@ -1,0 +1,114 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: pipeline-monitor-postgres
+    environment:
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: pipeline123
+      POSTGRES_DB: pipeline_monitor
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - pipeline-network
+
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: pipeline-monitor-influxdb
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: admin123456
+      DOCKER_INFLUXDB_INIT_ORG: pipeline
+      DOCKER_INFLUXDB_INIT_BUCKET: pipeline_data
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: pipeline-token-123456
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    networks:
+      - pipeline-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: pipeline-monitor-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - pipeline-network
+
+  api-gateway:
+    build:
+      context: ./backend
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: pipeline-api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://pipeline:pipeline123@postgres:5432/pipeline_monitor
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=pipeline-token-123456
+      - INFLUXDB_ORG=pipeline
+      - INFLUXDB_BUCKET=pipeline_data
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - postgres
+      - influxdb
+      - redis
+    networks:
+      - pipeline-network
+    restart: unless-stopped
+
+  data-collector:
+    build:
+      context: ./backend
+      dockerfile: services/data-collector/Dockerfile
+    container_name: pipeline-data-collector
+    environment:
+      - DATABASE_URL=postgresql://pipeline:pipeline123@postgres:5432/pipeline_monitor
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=pipeline-token-123456
+      - INFLUXDB_ORG=pipeline
+      - INFLUXDB_BUCKET=pipeline_data
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - postgres
+      - influxdb
+      - redis
+    networks:
+      - pipeline-network
+    restart: unless-stopped
+
+  alert-service:
+    build:
+      context: ./backend
+      dockerfile: services/alert-service/Dockerfile
+    container_name: pipeline-alert-service
+    environment:
+      - DATABASE_URL=postgresql://pipeline:pipeline123@postgres:5432/pipeline_monitor
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=pipeline-token-123456
+      - INFLUXDB_ORG=pipeline
+      - INFLUXDB_BUCKET=pipeline_data
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - postgres
+      - influxdb
+      - redis
+    networks:
+      - pipeline-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  influxdb_data:
+  redis_data:
+
+networks:
+  pipeline-network:
+    driver: bridge
